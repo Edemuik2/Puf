@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Puff Counter</title>
+    
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Puff">
+    
+    <style>
+        :root {
+            --bg-color: #000000;
+            --text-color: #ffffff;
+            --accent-color: #333333;
+            --blur-intensity: 10px;
+        }
+
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            align-items: center;
+            overflow: hidden;
+            text-align: center;
+        }
+
+        /* Дата сверху */
+        .header {
+            margin-top: 60px;
+        }
+
+        .date-display {
+            font-size: 1.2rem;
+            font-weight: 300;
+            opacity: 0.8;
+            text-transform: capitalize;
+        }
+
+        /* Центральное число */
+        .main-container {
+            flex-grow: 1;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+        }
+
+        #counter {
+            font-size: 120px;
+            font-weight: 200;
+            margin: 0;
+            transition: filter 0.3s ease, transform 0.2s ease;
+        }
+
+        .blur-effect {
+            filter: blur(var(--blur-intensity));
+            transform: scale(0.95);
+        }
+
+        .prev-day-info {
+            font-size: 1rem;
+            color: #888;
+            margin-top: -10px;
+        }
+
+        /* Кнопки */
+        .controls {
+            margin-bottom: 80px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            align-items: center;
+        }
+
+        .btn-puff {
+            width: 200px;
+            height: 70px;
+            border-radius: 35px;
+            border: none;
+            background: #ffffff;
+            color: #000;
+            font-size: 1.5rem;
+            font-weight: 600;
+            box-shadow: 0 10px 30px rgba(255,255,255,0.1);
+            transition: transform 0.1s active, background 0.3s;
+        }
+
+        .btn-puff:active {
+            transform: scale(0.92);
+            background: #e0e0e0;
+        }
+
+        .btn-option {
+            background: none;
+            border: none;
+            color: #555;
+            font-size: 1.2rem;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            transition: color 0.3s;
+        }
+
+        .btn-option:active {
+            color: #fff;
+        }
+
+        /* Меню сохранений */
+        .menu-trigger {
+            position: absolute;
+            top: 60px;
+            right: 25px;
+            font-size: 1.5rem;
+            opacity: 0.6;
+        }
+
+        .history-panel {
+            position: fixed;
+            bottom: -100%;
+            left: 0;
+            width: 100%;
+            height: 70%;
+            background: #1c1c1e;
+            border-top-left-radius: 20px;
+            border-top-right-radius: 20px;
+            transition: bottom 0.4s cubic-bezier(0.25, 1, 0.5, 1);
+            z-index: 100;
+            padding: 20px;
+            overflow-y: auto;
+        }
+
+        .history-panel.open {
+            bottom: 0;
+        }
+
+        .history-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 15px 0;
+            border-bottom: 1px solid #333;
+        }
+
+        .overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.5);
+            display: none;
+            z-index: 90;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="menu-trigger" onclick="toggleHistory()">⋮</div>
+
+    <div class="header">
+        <div class="date-display" id="current-date">Понедельник, 1 Января</div>
+    </div>
+
+    <div class="main-container">
+        <h1 id="counter">0</h1>
+        <div class="prev-day-info" id="prev-day-val">Вчера: 0</div>
+    </div>
+
+    <div class="controls">
+        <button class="btn-puff" onclick="updateCounter(1)">Puff</button>
+        <button class="btn-option" onclick="updateCounter(-1)">
+            <span style="font-size: 1.4rem;">⌥</span> option
+        </button>
+    </div>
+
+    <div class="overlay" id="overlay" onclick="toggleHistory()"></div>
+    <div class="history-panel" id="history-panel">
+        <h2 style="margin-top: 0;">История (3 мес.)</h2>
+        <div id="history-list">
+            </div>
+    </div>
+
+    <script>
+        // --- Логика Данных ---
+        let state = {
+            currentCount: 0,
+            lastDate: null,
+            history: {} // Формат: { "YYYY-MM-DD": count }
+        };
+
+        // Загрузка из LocalStorage
+        function loadData() {
+            const saved = localStorage.getItem('puff_data');
+            if (saved) {
+                state = JSON.parse(saved);
+                checkDayReset();
+            }
+            render();
+        }
+
+        function saveData() {
+            localStorage.setItem('puff_data', JSON.stringify(state));
+        }
+
+        // Проверка смены дня
+        function checkDayReset() {
+            const today = new Date().toISOString().split('T')[0];
+            if (state.lastDate && state.lastDate !== today) {
+                // Сохраняем вчерашний результат в историю
+                state.history[state.lastDate] = state.currentCount;
+                
+                // Очистка старой истории (> 90 дней)
+                const threeMonthsAgo = new Date();
+                threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
+                
+                for (let date in state.history) {
+                    if (new Date(date) < threeMonthsAgo) {
+                        delete state.history[date];
+                    }
+                }
+
+                state.currentCount = 0;
+            }
+            state.lastDate = today;
+            saveData();
+        }
+
+        // Обновление счетчика с анимацией
+        function updateCounter(val) {
+            const el = document.getElementById('counter');
+            el.classList.add('blur-effect');
+            
+            setTimeout(() => {
+                state.currentCount = Math.max(0, state.currentCount + val);
+                el.innerText = state.currentCount;
+                saveData();
+                el.classList.remove('blur-effect');
+            }, 150);
+        }
+
+        // Отображение интерфейса
+        function render() {
+            const now = new Date();
+            const options = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' };
+            document.getElementById('current-date').innerText = now.toLocaleDateString('ru-RU', options);
+            
+            document.getElementById('counter').innerText = state.currentCount;
+
+            // Поиск вчерашнего значения
+            const dates = Object.keys(state.history).sort();
+            const lastSavedDate = dates[dates.length - 1];
+            document.getElementById('prev-day-val').innerText = lastSavedDate 
+                ? `Вчера: ${state.history[lastSavedDate]}` 
+                : 'Вчера: 0';
+            
+            renderHistory();
+        }
+
+        function renderHistory() {
+            const list = document.getElementById('history-list');
+            list.innerHTML = '';
+            const sortedDates = Object.keys(state.history).sort().reverse();
+            
+            sortedDates.forEach(date => {
+                const item = document.createElement('div');
+                item.className = 'history-item';
+                item.innerHTML = `<span>${date}</span><strong>${state.history[date]}</strong>`;
+                list.appendChild(item);
+            });
+        }
+
+        function toggleHistory() {
+            const panel = document.getElementById('history-panel');
+            const overlay = document.getElementById('overlay');
+            const isOpen = panel.classList.contains('open');
+            
+            if (isOpen) {
+                panel.classList.remove('open');
+                overlay.style.display = 'none';
+            } else {
+                renderHistory();
+                panel.classList.add('open');
+                overlay.style.display = 'block';
+            }
+        }
+
+        // Инициализация
+        loadData();
+        setInterval(checkDayReset, 60000); // Проверка каждую минуту
+
+        // --- Регистрация Service Worker для Offline ---
+        if ('serviceWorker' in navigator) {
+            const swCode = `
+                const CACHE_NAME = 'puff-v1';
+                self.addEventListener('install', (e) => {
+                    e.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(['./'])));
+                });
+                self.addEventListener('fetch', (e) => {
+                    e.respondWith(caches.match(e.request).then(res => res || fetch(e.request)));
+                });
+            `;
+            const blob = new Blob([swCode], {type: 'application/javascript'});
+            const swUrl = URL.createObjectURL(blob);
+            navigator.serviceWorker.register(swUrl);
+        }
+    </script>
+</body>
+</html>
